@@ -1,0 +1,26 @@
+# Build output
+dist/
+bin/
+obj/
+
+# Visual Studio / IDE
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Logs and temp files
+*.log
+*.tmp
+*.temp
+
+# OS files
+Thumbs.db
+Desktop.ini
+
+# Local app/runtime data
+ImageCache/
+Metadata/
+Logs/
