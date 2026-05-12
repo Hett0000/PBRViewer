@@ -7,6 +7,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -39,6 +41,8 @@ namespace PBRMaterialLibrary.App
         private TextBlock _resultText;
         private TextBlock _statusText;
         private ProgressBar _progressBar;
+        private Button _failureButton;
+        private Button _cancelButton;
         private StackPanel _detailsPanel;
 
         public MainWindow()
@@ -114,7 +118,7 @@ namespace PBRMaterialLibrary.App
                 Background = new SolidColorBrush(Color.FromRgb(27, 30, 36)),
                 LastChildFill = true,
                 Margin = new Thickness(0),
-                Height = 62
+                Height = 64
             };
 
             var title = new TextBlock
@@ -137,8 +141,8 @@ namespace PBRMaterialLibrary.App
 
             _searchBox = new TextBox
             {
-                Width = 280,
-                Height = 32,
+                Width = 320,
+                Height = 34,
                 Padding = new Thickness(12, 6, 12, 6),
                 Margin = new Thickness(0, 0, 8, 0),
                 Text = ""
@@ -210,20 +214,34 @@ namespace PBRMaterialLibrary.App
         private UIElement BuildLibrarySection()
         {
             var panel = new StackPanel();
-            panel.Children.Add(Label("材质库"));
+
+            var header = new DockPanel
+            {
+                LastChildFill = true,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            DockPanel.SetDock(actions, Dock.Right);
+            actions.Children.Add(IconButton("\uE838", "选择材质库", ChooseRoot));
+            actions.Children.Add(IconButton("\uE72C", "重新扫描", StartScan));
+            header.Children.Add(actions);
+
+            header.Children.Add(Label("材质库"));
+            panel.Children.Add(header);
+
             _libraryNameText = new TextBlock
             {
                 Text = "未选择",
                 Foreground = new SolidColorBrush(Color.FromRgb(184, 193, 207)),
-                Margin = new Thickness(0, 4, 0, 10),
+                Margin = new Thickness(0, 0, 0, 0),
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             panel.Children.Add(_libraryNameText);
-
-            var row = new StackPanel { Orientation = Orientation.Horizontal };
-            row.Children.Add(Button("选择材质库", ChooseRoot, 128));
-            row.Children.Add(Button("重新扫描", StartScan, 112));
-            panel.Children.Add(row);
             return panel;
         }
 
@@ -231,17 +249,36 @@ namespace PBRMaterialLibrary.App
         {
             var panel = new DockPanel
             {
-                Height = 34,
+                Height = 38,
                 Background = new SolidColorBrush(Color.FromRgb(27, 30, 36))
             };
 
+            var rightActions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 10, 0)
+            };
+            DockPanel.SetDock(rightActions, Dock.Right);
+            _failureButton = SmallStatusButton("失败项 0", ShowFailures);
+            _cancelButton = SmallStatusButton("取消", delegate
+            {
+                if (_scanCancellation != null)
+                {
+                    _scanCancellation.Cancel();
+                }
+            });
+            rightActions.Children.Add(_failureButton);
+            rightActions.Children.Add(_cancelButton);
+            panel.Children.Add(rightActions);
+
             _progressBar = new ProgressBar
             {
-                Width = 180,
-                Height = 8,
+                Width = 220,
+                Height = 7,
                 Minimum = 0,
                 Maximum = 100,
-                Margin = new Thickness(12, 0, 12, 0),
+                Margin = new Thickness(14, 0, 14, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
             DockPanel.SetDock(_progressBar, Dock.Left);
@@ -251,7 +288,8 @@ namespace PBRMaterialLibrary.App
             {
                 Text = "请选择材质库开始扫描。",
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = new SolidColorBrush(Color.FromRgb(190, 198, 210))
+                Foreground = new SolidColorBrush(Color.FromRgb(190, 198, 210)),
+                TextTrimming = TextTrimming.CharacterEllipsis
             };
             panel.Children.Add(_statusText);
 
@@ -260,18 +298,18 @@ namespace PBRMaterialLibrary.App
 
         private void ChooseRoot()
         {
-            using (var dialog = new Forms.FolderBrowserDialog())
+            var dialog = new FolderPathWindow(_rootPath)
             {
-                dialog.Description = "选择 PBR 材质根目录";
-                if (dialog.ShowDialog() == Forms.DialogResult.OK)
+                Owner = this
+            };
+            if (dialog.ShowDialog() == true)
+            {
+                _rootPath = dialog.SelectedPath;
+                if (_libraryNameText != null)
                 {
-                    _rootPath = dialog.SelectedPath;
-                    if (_libraryNameText != null)
-                    {
-                        _libraryNameText.Text = Path.GetFileName(_rootPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-                    }
-                    StartScan();
+                    _libraryNameText.Text = Path.GetFileName(_rootPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
                 }
+                StartScan();
             }
         }
 
@@ -295,10 +333,10 @@ namespace PBRMaterialLibrary.App
             _scanCancellation = new CancellationTokenSource();
             var token = _scanCancellation.Token;
 
-            SetStatus("正在扫描材质库...", 0);
+            SetStatus("正在快速扫描缩略图...", 0);
             Task.Run(delegate
             {
-                return _scanner.Scan(path, delegate(int current, int total, string message)
+                return _scanner.ScanBase(path, delegate(int current, int total, string message)
                 {
                     Dispatcher.Invoke(delegate
                     {
@@ -324,9 +362,72 @@ namespace PBRMaterialLibrary.App
                     _materials.Clear();
                     _materials.AddRange(task.Result);
                     RenderMaterials();
-                    SetStatus("扫描完成。失败 " + _scanner.Failures.Count + " 项。", 100);
+                    UpdateFailureButton();
+                    SetStatus("缩略图已显示，正在后台整理通道图...", 100);
+                    StartDetailScan(path, token);
                 });
             });
+        }
+
+        private void StartDetailScan(string path, CancellationToken token)
+        {
+            Task.Run(delegate
+            {
+                _scanner.ScanDetails(path, delegate(MaterialRecord material, int current, int total)
+                {
+                    Dispatcher.Invoke(delegate
+                    {
+                        ReplaceMaterial(material);
+                        if (_selectedMaterial != null && string.Equals(_selectedMaterial.Id, material.Id, StringComparison.OrdinalIgnoreCase))
+                        {
+                            _selectedMaterial = material;
+                            UpdateDetails(material);
+                        }
+                        RenderMaterials();
+                        UpdateFailureButton();
+                    });
+                }, delegate(int current, int total, string message)
+                {
+                    Dispatcher.Invoke(delegate
+                    {
+                        SetStatus(message + "  " + current + "/" + total, total == 0 ? 0 : current * 100.0 / total);
+                    });
+                }, token);
+            }, token).ContinueWith(task =>
+            {
+                Dispatcher.Invoke(delegate
+                {
+                    if (task.IsCanceled)
+                    {
+                        SetStatus("后台通道整理已取消。", 0);
+                        return;
+                    }
+
+                    if (task.Exception != null)
+                    {
+                        SetStatus(task.Exception.GetBaseException().Message, 0);
+                        return;
+                    }
+
+                    RenderMaterials();
+                    UpdateFailureButton();
+                    SetStatus("通道整理完成。失败 " + _scanner.Failures.Count + " 项。", 100);
+                });
+            });
+        }
+
+        private void ReplaceMaterial(MaterialRecord material)
+        {
+            for (var i = 0; i < _materials.Count; i++)
+            {
+                if (string.Equals(_materials[i].Id, material.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    _materials[i] = material;
+                    return;
+                }
+            }
+
+            _materials.Add(material);
         }
 
         private void RenderMaterials()
@@ -345,7 +446,7 @@ namespace PBRMaterialLibrary.App
 
             if (_resultText != null)
             {
-                _resultText.Text = string.Format("{0} materials · {1} textures · {2} failed", items.Count, items.Sum(m => m.Entries.Count), _scanner.Failures.Count);
+                _resultText.Text = string.Format("{0} 个材质 · {1} 张贴图 · {2} 项失败", items.Count, items.Sum(m => m.Entries.Count), _scanner.Failures.Count);
             }
         }
 
@@ -418,8 +519,10 @@ namespace PBRMaterialLibrary.App
                 BorderBrush = material == _selectedMaterial ? new SolidColorBrush(Color.FromRgb(125, 168, 255)) : new SolidColorBrush(Color.FromRgb(61, 68, 80)),
                 BorderThickness = new Thickness(material == _selectedMaterial ? 2 : 1),
                 CornerRadius = new CornerRadius(14),
-                Cursor = Cursors.Hand
+                Cursor = Cursors.Hand,
+                RenderTransformOrigin = new Point(0.5, 0.5)
             };
+            border.RenderTransform = new ScaleTransform(1, 1);
 
             var stack = new StackPanel();
             border.Child = stack;
@@ -446,7 +549,9 @@ namespace PBRMaterialLibrary.App
             {
                 imageHost.Child = new TextBlock
                 {
-                    Text = "no preview",
+                    Text = "▧\n无预览",
+                    FontSize = 15,
+                    TextAlignment = TextAlignment.Center,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                     Foreground = new SolidColorBrush(Color.FromRgb(140, 148, 160))
@@ -457,13 +562,14 @@ namespace PBRMaterialLibrary.App
             {
                 Text = material.Name,
                 FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(12, 10, 12, 2),
+                FontSize = 13,
+                Margin = new Thickness(12, 9, 12, 2),
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
             stack.Children.Add(new TextBlock
             {
-                Text = material.MaterialType + " · " + material.Entries.Count + " textures",
-                Margin = new Thickness(12, 0, 12, 12),
+                Text = material.MaterialType + " · " + material.Entries.Count + " 张贴图",
+                Margin = new Thickness(12, 0, 12, 11),
                 Foreground = new SolidColorBrush(Color.FromRgb(178, 186, 198)),
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
@@ -474,6 +580,18 @@ namespace PBRMaterialLibrary.App
                 UpdateDetails(material);
                 RenderMaterials();
                 ShowChannelWindow(material);
+            };
+            border.MouseEnter += delegate
+            {
+                border.RenderTransform = new ScaleTransform(1.045, 1.045);
+                border.BorderBrush = new SolidColorBrush(Color.FromRgb(125, 168, 255));
+                Panel.SetZIndex(border, 10);
+            };
+            border.MouseLeave += delegate
+            {
+                border.RenderTransform = new ScaleTransform(1, 1);
+                border.BorderBrush = material == _selectedMaterial ? new SolidColorBrush(Color.FromRgb(125, 168, 255)) : new SolidColorBrush(Color.FromRgb(61, 68, 80));
+                Panel.SetZIndex(border, 0);
             };
             border.ContextMenu = BuildContextMenu(material);
             return border;
@@ -642,6 +760,10 @@ namespace PBRMaterialLibrary.App
         {
             Resources[typeof(Button)] = CreateButtonStyle();
             Resources[typeof(TextBox)] = CreateTextBoxStyle();
+            Resources[typeof(ComboBox)] = CreateComboBoxStyle();
+            Resources[typeof(ComboBoxItem)] = CreateComboBoxItemStyle();
+            Resources[typeof(Thumb)] = CreateThumbStyle();
+            Resources[typeof(ScrollBar)] = CreateScrollBarStyle();
         }
 
         private int ThumbSize()
@@ -681,8 +803,8 @@ namespace PBRMaterialLibrary.App
         {
             var combo = new ComboBox
             {
-                Height = 32,
-                Width = 150,
+                Height = 34,
+                Width = 156,
                 Margin = new Thickness(0, 0, 8, 0)
             };
             foreach (var item in items)
@@ -716,8 +838,8 @@ namespace PBRMaterialLibrary.App
         {
             return new Border
             {
-                Background = new SolidColorBrush(Color.FromRgb(34, 38, 47)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(54, 61, 74)),
+                Background = new SolidColorBrush(Color.FromRgb(32, 36, 45)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(48, 55, 68)),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(14),
                 Padding = new Thickness(14),
@@ -734,6 +856,36 @@ namespace PBRMaterialLibrary.App
                 Width = width,
                 Height = 30,
                 Margin = new Thickness(0, 0, 8, 8)
+            };
+            button.Click += delegate { action(); };
+            return button;
+        }
+
+        private static Button IconButton(string glyph, string tooltip, Action action)
+        {
+            var button = new Button
+            {
+                Content = glyph,
+                ToolTip = tooltip,
+                Width = 80,
+                Height = 38,
+                FontSize = 18,
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                Margin = new Thickness(8, 0, 0, 0)
+            };
+            button.Click += delegate { action(); };
+            return button;
+        }
+
+        private static Button SmallStatusButton(string text, Action action)
+        {
+            var button = new Button
+            {
+                Content = text,
+                Height = 26,
+                MinWidth = 72,
+                Margin = new Thickness(6, 0, 0, 0),
+                Padding = new Thickness(10, 2, 10, 2)
             };
             button.Click += delegate { action(); };
             return button;
@@ -811,6 +963,132 @@ namespace PBRMaterialLibrary.App
             template.VisualTree = border;
             style.Setters.Add(new Setter(Control.TemplateProperty, template));
             return style;
+        }
+
+        private static Style CreateComboBoxStyle()
+        {
+            var style = new Style(typeof(ComboBox));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, Brushes.White));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Color.FromRgb(38, 43, 53))));
+            style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(70, 80, 98))));
+            style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+
+            var template = new ControlTemplate(typeof(ComboBox));
+            var root = new FrameworkElementFactory(typeof(Grid));
+
+            var border = new FrameworkElementFactory(typeof(Border));
+            border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+            border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
+            border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
+            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+            root.AppendChild(border);
+
+            var selected = new FrameworkElementFactory(typeof(ContentPresenter));
+            selected.SetValue(ContentPresenter.ContentProperty, new TemplateBindingExtension(ComboBox.SelectionBoxItemProperty));
+            selected.SetValue(ContentPresenter.MarginProperty, new Thickness(12, 0, 32, 0));
+            selected.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            selected.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+            root.AppendChild(selected);
+
+            var arrow = new FrameworkElementFactory(typeof(TextBlock));
+            arrow.SetValue(TextBlock.TextProperty, "⌄");
+            arrow.SetValue(TextBlock.FontSizeProperty, 15.0);
+            arrow.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(190, 198, 210)));
+            arrow.SetValue(TextBlock.MarginProperty, new Thickness(0, 0, 12, 2));
+            arrow.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Right);
+            arrow.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
+            root.AppendChild(arrow);
+
+            var toggle = new FrameworkElementFactory(typeof(ToggleButton));
+            toggle.SetValue(Control.BackgroundProperty, Brushes.Transparent);
+            toggle.SetValue(Control.BorderThicknessProperty, new Thickness(0));
+            toggle.SetValue(UIElement.FocusableProperty, false);
+            toggle.SetValue(UIElement.OpacityProperty, 0.0);
+            toggle.SetBinding(ToggleButton.IsCheckedProperty, new Binding("IsDropDownOpen")
+            {
+                RelativeSource = RelativeSource.TemplatedParent,
+                Mode = BindingMode.TwoWay
+            });
+            root.AppendChild(toggle);
+
+            var popup = new FrameworkElementFactory(typeof(Popup));
+            popup.Name = "PART_Popup";
+            popup.SetValue(Popup.PlacementProperty, PlacementMode.Bottom);
+            popup.SetValue(Popup.AllowsTransparencyProperty, true);
+            popup.SetValue(Popup.FocusableProperty, false);
+            popup.SetBinding(Popup.IsOpenProperty, new Binding("IsDropDownOpen")
+            {
+                RelativeSource = RelativeSource.TemplatedParent
+            });
+
+            var popupBorder = new FrameworkElementFactory(typeof(Border));
+            popupBorder.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(34, 38, 47)));
+            popupBorder.SetValue(Border.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(70, 80, 98)));
+            popupBorder.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            popupBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+            popupBorder.SetValue(FrameworkElement.MinWidthProperty, new Binding("ActualWidth")
+            {
+                RelativeSource = RelativeSource.TemplatedParent
+            });
+
+            var scroll = new FrameworkElementFactory(typeof(ScrollViewer));
+            scroll.SetValue(ScrollViewer.CanContentScrollProperty, true);
+            scroll.SetValue(FrameworkElement.MarginProperty, new Thickness(4));
+            var items = new FrameworkElementFactory(typeof(ItemsPresenter));
+            scroll.AppendChild(items);
+            popupBorder.AppendChild(scroll);
+            popup.AppendChild(popupBorder);
+            root.AppendChild(popup);
+
+            template.VisualTree = root;
+            style.Setters.Add(new Setter(Control.TemplateProperty, template));
+            return style;
+        }
+
+        private static Style CreateComboBoxItemStyle()
+        {
+            var style = new Style(typeof(ComboBoxItem));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, Brushes.White));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
+            style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(10, 6, 10, 6)));
+            return style;
+        }
+
+        private static Style CreateThumbStyle()
+        {
+            var style = new Style(typeof(Thumb));
+            var template = new ControlTemplate(typeof(Thumb));
+            var border = new FrameworkElementFactory(typeof(Border));
+            border.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(83, 96, 118)));
+            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
+            border.SetValue(Border.MarginProperty, new Thickness(2));
+            template.VisualTree = border;
+            style.Setters.Add(new Setter(Control.TemplateProperty, template));
+            return style;
+        }
+
+        private static Style CreateScrollBarStyle()
+        {
+            var style = new Style(typeof(ScrollBar));
+            style.Setters.Add(new Setter(Control.WidthProperty, 10.0));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Color.FromRgb(25, 28, 34))));
+            style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+            return style;
+        }
+
+        private void UpdateFailureButton()
+        {
+            if (_failureButton != null)
+            {
+                _failureButton.Content = "失败项 " + _scanner.Failures.Count;
+            }
+        }
+
+        private void ShowFailures()
+        {
+            var window = new FailureWindow(_scanner.Failures);
+            window.Owner = this;
+            window.Show();
         }
     }
 }

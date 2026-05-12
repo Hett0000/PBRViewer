@@ -25,16 +25,11 @@ namespace PBRMaterialLibrary.Infrastructure
             Failures = new List<ScanFailure>();
         }
 
-        public List<MaterialRecord> Scan(string rootPath, Action<int, int, string> progress, CancellationToken token)
+        public List<MaterialRecord> ScanBase(string rootPath, Action<int, int, string> progress, CancellationToken token)
         {
             Failures = new List<ScanFailure>();
 
-            if (string.IsNullOrWhiteSpace(rootPath) || !Directory.Exists(rootPath))
-            {
-                throw new DirectoryNotFoundException("Material root path does not exist.");
-            }
-
-            var directories = Directory.GetDirectories(rootPath).OrderBy(p => p).ToList();
+            var directories = GetMaterialDirectories(rootPath);
             var results = new List<MaterialRecord>();
 
             for (var i = 0; i < directories.Count; i++)
@@ -48,8 +43,11 @@ namespace PBRMaterialLibrary.Infrastructure
 
                 try
                 {
-                    var material = BuildMaterial(rootPath, directory);
-                    results.Add(material);
+                    var material = BuildMaterial(rootPath, directory, true);
+                    if (material != null)
+                    {
+                        results.Add(material);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -65,7 +63,50 @@ namespace PBRMaterialLibrary.Infrastructure
             return results;
         }
 
-        private MaterialRecord BuildMaterial(string rootPath, string directory)
+        public void ScanDetails(string rootPath, Action<MaterialRecord, int, int> materialUpdated, Action<int, int, string> progress, CancellationToken token)
+        {
+            var directories = GetMaterialDirectories(rootPath);
+
+            for (var i = 0; i < directories.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var directory = directories[i];
+                if (progress != null)
+                {
+                    progress(i + 1, directories.Count, "Loading channels " + Path.GetFileName(directory));
+                }
+
+                try
+                {
+                    var material = BuildMaterial(rootPath, directory, false);
+                    if (material != null && materialUpdated != null)
+                    {
+                        materialUpdated(material, i + 1, directories.Count);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Failures.Add(new ScanFailure
+                    {
+                        Path = directory,
+                        Stage = "DetailScan",
+                        Reason = ex.Message
+                    });
+                }
+            }
+        }
+
+        private List<string> GetMaterialDirectories(string rootPath)
+        {
+            if (string.IsNullOrWhiteSpace(rootPath) || !Directory.Exists(rootPath))
+            {
+                throw new DirectoryNotFoundException("Material root path does not exist.");
+            }
+
+            return Directory.GetDirectories(rootPath).OrderBy(p => p).ToList();
+        }
+
+        private MaterialRecord BuildMaterial(string rootPath, string directory, bool baseOnly)
         {
             var material = new MaterialRecord
             {
@@ -80,34 +121,29 @@ namespace PBRMaterialLibrary.Infrastructure
                 .OrderBy(f => f)
                 .ToList();
 
+            if (baseOnly)
+            {
+                var baseFile = files.FirstOrDefault(IsBaseColorPreviewFile);
+                if (baseFile == null)
+                {
+                    return null;
+                }
+
+                AddTexture(rootPath, material, baseFile, true);
+
+                material.Thumbnail = material.Entries.FirstOrDefault();
+                material.MaterialType = _typeDetector.Detect(material);
+                return material;
+            }
+
+            if (!files.Any(IsBaseColorPreviewFile))
+            {
+                return null;
+            }
+
             foreach (var file in files)
             {
-                var info = new FileInfo(file);
-                var channel = _channelDetector.DetectChannel(info.Name);
-                var asset = new TextureAsset
-                {
-                    Name = info.Name,
-                    AbsolutePath = info.FullName,
-                    RelativePath = MakeRelative(rootPath, info.FullName),
-                    Channel = channel,
-                    Label = _channelDetector.GetLabel(channel),
-                    FileSize = info.Length,
-                    ModifiedAt = info.LastWriteTime
-                };
-
-                asset.ThumbnailPath = _thumbnailCache.GetOrCreate(asset, 512, Failures.Add);
-                asset.PreviewPath = _thumbnailCache.GetOrCreate(asset, 1536, Failures.Add);
-                if (asset.ThumbnailPath == null)
-                {
-                    material.HasPreviewFailure = true;
-                }
-
-                material.Entries.Add(asset);
-                if (!string.Equals(channel, "unknown", StringComparison.OrdinalIgnoreCase) &&
-                    !material.Channels.ContainsKey(channel))
-                {
-                    material.Channels[channel] = asset;
-                }
+                AddTexture(rootPath, material, file, false);
             }
 
             TextureAsset thumbnail;
@@ -119,6 +155,39 @@ namespace PBRMaterialLibrary.Infrastructure
             material.Thumbnail = thumbnail;
             material.MaterialType = _typeDetector.Detect(material);
             return material;
+        }
+
+        private void AddTexture(string rootPath, MaterialRecord material, string file, bool thumbnailOnly)
+        {
+            var info = new FileInfo(file);
+            var channel = _channelDetector.DetectChannel(info.Name);
+            var asset = new TextureAsset
+            {
+                Name = info.Name,
+                AbsolutePath = info.FullName,
+                RelativePath = MakeRelative(rootPath, info.FullName),
+                Channel = channel,
+                Label = _channelDetector.GetLabel(channel),
+                FileSize = info.Length,
+                ModifiedAt = info.LastWriteTime
+            };
+
+            asset.ThumbnailPath = _thumbnailCache.GetOrCreate(asset, 512, Failures.Add);
+            if (!thumbnailOnly)
+            {
+                asset.PreviewPath = _thumbnailCache.GetOrCreate(asset, 1536, Failures.Add);
+            }
+            if (asset.ThumbnailPath == null)
+            {
+                material.HasPreviewFailure = true;
+            }
+
+            material.Entries.Add(asset);
+            if (!string.Equals(channel, "unknown", StringComparison.OrdinalIgnoreCase) &&
+                !material.Channels.ContainsKey(channel))
+            {
+                material.Channels[channel] = asset;
+            }
         }
 
         private static string MakeRelative(string root, string path)
@@ -141,6 +210,19 @@ namespace PBRMaterialLibrary.Infrastructure
         public static bool IsSupportedImage(string path)
         {
             return SupportedExtensions.Contains(Path.GetExtension(path));
+        }
+
+        private static bool IsBaseColorPreviewFile(string path)
+        {
+            var name = Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
+            return name.Contains("_basecolor") ||
+                   name.Contains("-basecolor") ||
+                   name.Contains(".basecolor") ||
+                   name.EndsWith("basecolor", StringComparison.OrdinalIgnoreCase) ||
+                   name.Contains("_base_color") ||
+                   name.Contains("-base_color") ||
+                   name.Contains(".base_color") ||
+                   name.EndsWith("base_color", StringComparison.OrdinalIgnoreCase);
         }
     }
 }

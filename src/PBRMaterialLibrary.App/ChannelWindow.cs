@@ -16,10 +16,14 @@ namespace PBRMaterialLibrary.App
         public ChannelWindow(MaterialRecord material)
         {
             Title = material.Name + " - 通道图";
-            Width = 920;
-            Height = 680;
-            MinWidth = 760;
-            MinHeight = 520;
+            var count = Math.Max(1, material.Entries.Count);
+            var columns = Math.Min(4, count);
+            var rows = (int)Math.Ceiling(count / (double)columns);
+            Width = Math.Min(980, 40 + columns * 222);
+            Height = Math.Min(760, 138 + rows * 248);
+            MinWidth = 320;
+            MinHeight = 320;
+            WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = new SolidColorBrush(Color.FromRgb(22, 24, 28));
             Foreground = Brushes.White;
 

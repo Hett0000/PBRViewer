@@ -10,10 +10,11 @@ PBR 材质库是一个原生 Windows 桌面式材质资产管理软件，用于�
 
 核心目标：
 
-- 快速浏览材质库，以 `basecolor` 类贴图作为主界面缩略图。
+- 快速浏览材质库，第一阶段只为包含 `_basecolor` / `_base_color` 贴图的材质生成主界面缩略图。
 - 点击或选中材质后查看同一材质文件夹内的全部 PBR 通道图。
 - 支持通道检查、材质类型自动识别、搜索、筛选和排序。
 - 左击主界面材质卡片可打开通道图窗口，通道图可拖拽到其他软件使用。
+- 通道图窗口根据通道数量自适应尺寸，并使用 `CenterOwner` 居中在主窗口上方。
 - 支持拖拽未整理贴图，自动创建材质文件夹并导入。
 - 支持 4K 贴图，通过后台缩略图缓存降低内存压力。
 - 支持扫描取消、失败列表、缓存清理和本地元数据保存。
@@ -111,7 +112,10 @@ flowchart LR
 主窗口采用 Adobe Bridge 式布局：
 
 - 左侧工作栏：材质库选择、材质类型筛选、选中材质详情、文件操作、导入入口；不显示完整材质库地址。
-- 顶部工具栏：搜索框、通道完整性筛选、排序、重新扫描、缩略图大小。
+- 顶部工具栏：搜索框、通道完整性筛选、排序、缩略图大小；控件统一使用深色圆角模板。
+- 左侧材质库操作：选择材质库和重新扫描使用图标按钮。
+- 选择材质库使用自定义目录窗口，支持直接输入路径和浏览选择。
+- 主滚动区域使用与深色界面一致的滚动条样式。
 - 中央缩略图网格：高性能虚拟化材质卡片。
 - 底部状态栏：扫描进度、缓存任务、失败数量、取消按钮。
 
@@ -175,7 +179,7 @@ UI 关键要求：
 - 扫描材质根目录。
 - 将一级文件夹聚合为材质。
 - 第一阶段优先返回 basecolor 缩略图所需信息。
-- 第二阶段补齐完整通道、文件大小、尺寸和修改时间。
+- 第二阶段在后台补齐完整通道、文件大小、尺寸和预览缓存。
 - 支持进度回调和取消。
 
 建议接口：
@@ -349,8 +353,8 @@ loose_marble.png        -> loose_marble/loose_marble_basecolor.png
 - 只扫描材质根目录下的一级文件夹。
 - 每个一级文件夹代表一个材质。
 - 首版不递归扫描材质文件夹下的子文件夹。
-- 第一阶段识别 basecolor 类贴图，快速生成主界面卡片。
-- 第二阶段补齐全部通道、图片尺寸、文件大小和预览缓存。
+- 第一阶段每个材质只识别 `_basecolor` / `_base_color` 贴图；没有此类贴图的文件夹不进入主界面。
+- 第二阶段后台补齐全部通道、图片尺寸、文件大小和预览缓存。
 - 扫描过程支持取消。
 - 单个材质或单张图片失败不应中断整体扫描。
 
@@ -361,11 +365,11 @@ flowchart TD
   A["Start Scan"] --> B["Validate Root Path"]
   B --> C["Enumerate First-Level Directories"]
   C --> D["Build Base Material Records"]
-  D --> E["Emit Initial Grid Items"]
-  E --> F["Queue Channel Detail Jobs"]
-  F --> G["Generate Thumbnails"]
-  G --> H["Update Material Records"]
-  H --> I["Persist Library Index"]
+  D --> E["Generate One 512px Thumbnail Per Material"]
+  E --> F["Emit Initial Grid Items"]
+  F --> G["Queue Background Channel Detail Jobs"]
+  G --> H["Generate Channel Previews"]
+  H --> I["Update Material Records Incrementally"]
   I --> J["Show Completed State"]
 ```
 
