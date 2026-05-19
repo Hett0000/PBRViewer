@@ -10,7 +10,9 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using PBRMaterialLibrary.Core;
@@ -25,6 +27,11 @@ namespace PBRMaterialLibrary.App
         private readonly ImportService _importService = new ImportService();
         private readonly List<MaterialRecord> _materials = new List<MaterialRecord>();
         private readonly string[] _materialTypes = { "全部", "石材", "木材", "金属", "布料", "皮革", "塑料", "玻璃", "地面", "墙面", "植物", "其他" };
+        private readonly Dictionary<string, string> _manualMaterialTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly string _materialTypeStorePath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "PBRMaterialLibrary",
+            "MaterialTypes.tsv");
 
         private CancellationTokenSource _scanCancellation;
         private string _rootPath;
@@ -35,7 +42,8 @@ namespace PBRMaterialLibrary.App
         private TextBox _searchBox;
         private ComboBox _channelFilter;
         private ComboBox _sortBox;
-        private ComboBox _thumbSizeBox;
+        private string _thumbSize = "中";
+        private readonly List<Button> _thumbSizeButtons = new List<Button>();
         private WrapPanel _typePanel;
         private WrapPanel _cardPanel;
         private TextBlock _resultText;
@@ -48,6 +56,7 @@ namespace PBRMaterialLibrary.App
         public MainWindow()
         {
             Title = "PBR 材质库";
+            Icon = AppIcon.Load();
             Width = 1280;
             Height = 760;
             MinWidth = 1080;
@@ -57,8 +66,11 @@ namespace PBRMaterialLibrary.App
             AllowDrop = true;
 
             ApplyControlStyles();
+            LoadManualMaterialTypes();
             BuildUi();
             UpdateDetails(null);
+            LoadCachedLibrary();
+            AppWindowChrome.Apply(this, "PBR 材质库");
 
             DragEnter += OnDragEnter;
             Drop += OnDrop;
@@ -83,6 +95,7 @@ namespace PBRMaterialLibrary.App
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 Background = new SolidColorBrush(Color.FromRgb(25, 28, 34))
             };
+            AttachAcceleratedMouseWheel(leftScroll);
             DockPanel.SetDock(leftScroll, Dock.Left);
             leftScroll.Content = BuildLeftPanel();
             root.Children.Add(leftScroll);
@@ -104,9 +117,14 @@ namespace PBRMaterialLibrary.App
             var scroll = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                HorizontalContentAlignment = HorizontalAlignment.Center
             };
-            _cardPanel = new WrapPanel();
+            AttachAcceleratedMouseWheel(scroll);
+            _cardPanel = new WrapPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
             scroll.Content = _cardPanel;
             main.Children.Add(scroll);
         }
@@ -121,16 +139,23 @@ namespace PBRMaterialLibrary.App
                 Height = 64
             };
 
-            var title = new TextBlock
+            var titleGroup = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(18, 0, 14, 0)
+            };
+            DockPanel.SetDock(titleGroup, Dock.Left);
+            titleGroup.Children.Add(new TextBlock
             {
                 Text = "PBR 材质库",
                 FontSize = 18,
                 FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(18, 0, 18, 0)
-            };
-            DockPanel.SetDock(title, Dock.Left);
-            panel.Children.Add(title);
+                Margin = new Thickness(0, 0, 16, 0)
+            });
+            titleGroup.Children.Add(BuildTopLibraryModule());
+            panel.Children.Add(titleGroup);
 
             var tools = new StackPanel
             {
@@ -141,7 +166,7 @@ namespace PBRMaterialLibrary.App
 
             _searchBox = new TextBox
             {
-                Width = 320,
+                Width = 280,
                 Height = 34,
                 Padding = new Thickness(12, 6, 12, 6),
                 Margin = new Thickness(0, 0, 8, 0),
@@ -158,11 +183,80 @@ namespace PBRMaterialLibrary.App
             _sortBox.SelectionChanged += delegate { RenderMaterials(); };
             tools.Children.Add(_sortBox);
 
-            _thumbSizeBox = Combo("中", "小", "大");
-            _thumbSizeBox.SelectionChanged += delegate { RenderMaterials(); };
-            tools.Children.Add(_thumbSizeBox);
+            tools.Children.Add(BuildThumbSizeSelector());
 
             return panel;
+        }
+
+        private UIElement BuildTopLibraryModule()
+        {
+            var border = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(34, 38, 47)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(58, 66, 82)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(10, 6, 8, 6),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            var panel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            border.Child = panel;
+
+            panel.Children.Add(new TextBlock
+            {
+                Text = "材质库",
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(235, 239, 246)),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            });
+
+            _libraryNameText = new TextBlock
+            {
+                Text = "未选择",
+                Width = 104,
+                Foreground = new SolidColorBrush(Color.FromRgb(184, 193, 207)),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 0, 6, 0)
+            };
+            panel.Children.Add(_libraryNameText);
+            panel.Children.Add(IconButton("\uE838", "选择材质库", ChooseRoot, 46, 34));
+            panel.Children.Add(IconButton("\uE72C", "重新扫描", StartScan, 46, 34));
+
+            return border;
+        }
+
+        private UIElement BuildThumbSizeSelector()
+        {
+            var host = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(35, 39, 48)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(67, 76, 92)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(17),
+                Padding = new Thickness(3),
+                Margin = new Thickness(4, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            var panel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            host.Child = panel;
+
+            panel.Children.Add(ThumbSizeButton("小", "小缩略图", 4.0));
+            panel.Children.Add(ThumbSizeButton("中", "中缩略图", 5.6));
+            panel.Children.Add(ThumbSizeButton("大", "大缩略图", 7.2));
+            RenderThumbSizeButtons();
+            return host;
         }
 
         private UIElement BuildLeftPanel()
@@ -171,8 +265,6 @@ namespace PBRMaterialLibrary.App
             {
                 Margin = new Thickness(14)
             };
-
-            panel.Children.Add(SectionCard(BuildLibrarySection()));
 
             var typeSection = new StackPanel();
             typeSection.Children.Add(Label("材质类型"));
@@ -298,19 +390,50 @@ namespace PBRMaterialLibrary.App
 
         private void ChooseRoot()
         {
-            var dialog = new FolderPathWindow(_rootPath)
+            var dialog = new OpenFileDialog
             {
-                Owner = this
+                Title = "选择 PBR 材质根目录",
+                CheckFileExists = false,
+                CheckPathExists = true,
+                ValidateNames = false,
+                FileName = "选择此文件夹"
             };
-            if (dialog.ShowDialog() == true)
+
+            if (!string.IsNullOrWhiteSpace(_rootPath) && Directory.Exists(_rootPath))
             {
-                _rootPath = dialog.SelectedPath;
-                if (_libraryNameText != null)
+                dialog.InitialDirectory = _rootPath;
+            }
+
+            if (dialog.ShowDialog(this) == true)
+            {
+                var selectedPath = Directory.Exists(dialog.FileName) ? dialog.FileName : Path.GetDirectoryName(dialog.FileName);
+                if (string.IsNullOrWhiteSpace(selectedPath) || !Directory.Exists(selectedPath))
                 {
-                    _libraryNameText.Text = Path.GetFileName(_rootPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    SetStatus("请选择有效的材质库目录。", 0);
+                    return;
                 }
+
+                _rootPath = selectedPath;
+                UpdateLibraryName();
                 StartScan();
             }
+        }
+
+        private void UpdateLibraryName()
+        {
+            if (_libraryNameText == null)
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(_rootPath))
+            {
+                _libraryNameText.Text = "未选择";
+                return;
+            }
+
+            var trimmed = _rootPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            _libraryNameText.Text = string.IsNullOrWhiteSpace(Path.GetFileName(trimmed)) ? trimmed : Path.GetFileName(trimmed);
         }
 
         private void StartScan()
@@ -345,7 +468,7 @@ namespace PBRMaterialLibrary.App
                 }, token);
             }, token).ContinueWith(task =>
             {
-                Dispatcher.Invoke(delegate
+                Dispatcher.BeginInvoke(new Action(delegate
                 {
                     if (task.IsCanceled)
                     {
@@ -360,12 +483,17 @@ namespace PBRMaterialLibrary.App
                     }
 
                     _materials.Clear();
-                    _materials.AddRange(task.Result);
+                    foreach (var material in task.Result)
+                    {
+                        ApplyManualMaterialType(material);
+                        _materials.Add(material);
+                    }
                     RenderMaterials();
                     UpdateFailureButton();
+                    SaveCachedLibrary();
                     SetStatus("缩略图已显示，正在后台整理通道图...", 100);
                     StartDetailScan(path, token);
-                });
+                }));
             });
         }
 
@@ -375,7 +503,7 @@ namespace PBRMaterialLibrary.App
             {
                 _scanner.ScanDetails(path, delegate(MaterialRecord material, int current, int total)
                 {
-                    Dispatcher.Invoke(delegate
+                    Dispatcher.BeginInvoke(new Action(delegate
                     {
                         ReplaceMaterial(material);
                         if (_selectedMaterial != null && string.Equals(_selectedMaterial.Id, material.Id, StringComparison.OrdinalIgnoreCase))
@@ -383,19 +511,20 @@ namespace PBRMaterialLibrary.App
                             _selectedMaterial = material;
                             UpdateDetails(material);
                         }
-                        RenderMaterials();
+                        UpdateMaterialCardSummary(material);
+                        UpdateResultText();
                         UpdateFailureButton();
-                    });
+                    }));
                 }, delegate(int current, int total, string message)
                 {
-                    Dispatcher.Invoke(delegate
+                    Dispatcher.BeginInvoke(new Action(delegate
                     {
                         SetStatus(message + "  " + current + "/" + total, total == 0 ? 0 : current * 100.0 / total);
-                    });
+                    }));
                 }, token);
             }, token).ContinueWith(task =>
             {
-                Dispatcher.Invoke(delegate
+                Dispatcher.BeginInvoke(new Action(delegate
                 {
                     if (task.IsCanceled)
                     {
@@ -411,13 +540,71 @@ namespace PBRMaterialLibrary.App
 
                     RenderMaterials();
                     UpdateFailureButton();
+                    SaveCachedLibrary();
                     SetStatus("通道整理完成。失败 " + _scanner.Failures.Count + " 项。", 100);
-                });
+                }));
             });
+        }
+
+        private void LoadCachedLibrary()
+        {
+            try
+            {
+                var state = LibraryStateStore.Load();
+                if (state == null)
+                {
+                    SetStatus("请选择材质库开始扫描。", 0);
+                    return;
+                }
+
+                _rootPath = state.RootPath;
+                UpdateLibraryName();
+
+                _materials.Clear();
+                foreach (var material in state.Materials)
+                {
+                    ApplyManualMaterialType(material);
+                    _materials.Add(material);
+                }
+
+                RenderMaterials();
+                UpdateFailureButton();
+
+                if (Directory.Exists(_rootPath))
+                {
+                    SetStatus("已载入上次材质库缓存：" + _materials.Count + " 个材质。", 100);
+                }
+                else
+                {
+                    SetStatus("已载入上次缓存，但材质库路径当前不可访问。", 100);
+                }
+            }
+            catch (Exception ex)
+            {
+                SetStatus("载入上次材质库缓存失败：" + ex.Message, 0);
+            }
+        }
+
+        private void SaveCachedLibrary()
+        {
+            if (string.IsNullOrWhiteSpace(_rootPath) || _materials.Count == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                LibraryStateStore.Save(_rootPath, _materials);
+            }
+            catch (Exception ex)
+            {
+                SetStatus("保存材质库缓存失败：" + ex.Message, _progressBar == null ? 0 : _progressBar.Value);
+            }
         }
 
         private void ReplaceMaterial(MaterialRecord material)
         {
+            ApplyManualMaterialType(material);
             for (var i = 0; i < _materials.Count; i++)
             {
                 if (string.Equals(_materials[i].Id, material.Id, StringComparison.OrdinalIgnoreCase))
@@ -446,7 +633,50 @@ namespace PBRMaterialLibrary.App
 
             if (_resultText != null)
             {
+                UpdateResultText(items);
+            }
+        }
+
+        private void UpdateResultText()
+        {
+            UpdateResultText(ApplyFilters().ToList());
+        }
+
+        private void UpdateResultText(IList<MaterialRecord> items)
+        {
+            if (_resultText != null)
+            {
                 _resultText.Text = string.Format("{0} 个材质 · {1} 张贴图 · {2} 项失败", items.Count, items.Sum(m => m.Entries.Count), _scanner.Failures.Count);
+            }
+        }
+
+        private void UpdateMaterialCardSummary(MaterialRecord material)
+        {
+            if (_cardPanel == null || material == null)
+            {
+                return;
+            }
+
+            foreach (UIElement child in _cardPanel.Children)
+            {
+                var border = child as Border;
+                if (border == null || !string.Equals(border.Tag as string, material.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var stack = border.Child as StackPanel;
+                if (stack != null && stack.Children.Count > 2)
+                {
+                    var summary = stack.Children[2] as TextBlock;
+                    if (summary != null)
+                    {
+                        summary.Text = material.MaterialType + " · " + material.Entries.Count + " 张贴图";
+                    }
+                }
+
+                ApplyCardSelectionStyle(border, IsSelectedMaterial(material));
+                return;
             }
         }
 
@@ -514,13 +744,14 @@ namespace PBRMaterialLibrary.App
             var border = new Border
             {
                 Width = size,
-                Margin = new Thickness(0, 0, 16, 16),
+                Margin = new Thickness(8, 0, 8, 16),
                 Background = new SolidColorBrush(Color.FromRgb(36, 40, 49)),
-                BorderBrush = material == _selectedMaterial ? new SolidColorBrush(Color.FromRgb(125, 168, 255)) : new SolidColorBrush(Color.FromRgb(61, 68, 80)),
-                BorderThickness = new Thickness(material == _selectedMaterial ? 2 : 1),
+                BorderBrush = IsSelectedMaterial(material) ? new SolidColorBrush(Color.FromRgb(125, 168, 255)) : new SolidColorBrush(Color.FromRgb(61, 68, 80)),
+                BorderThickness = new Thickness(IsSelectedMaterial(material) ? 2 : 1),
                 CornerRadius = new CornerRadius(14),
                 Cursor = Cursors.Hand,
-                RenderTransformOrigin = new Point(0.5, 0.5)
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                Tag = material.Id
             };
             border.RenderTransform = new ScaleTransform(1, 1);
 
@@ -574,23 +805,32 @@ namespace PBRMaterialLibrary.App
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
 
-            border.MouseLeftButtonUp += delegate
+            border.MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
             {
-                _selectedMaterial = material;
-                UpdateDetails(material);
-                RenderMaterials();
-                ShowChannelWindow(material);
+                if (e.ClickCount >= 2)
+                {
+                    SelectMaterial(material);
+                    ShowChannelWindow(material);
+                    e.Handled = true;
+                }
+            };
+            border.MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e)
+            {
+                if (e.ClickCount == 1)
+                {
+                    SelectMaterial(material);
+                }
             };
             border.MouseEnter += delegate
             {
-                border.RenderTransform = new ScaleTransform(1.045, 1.045);
+                AnimateScale(border, 1.035, 170);
                 border.BorderBrush = new SolidColorBrush(Color.FromRgb(125, 168, 255));
                 Panel.SetZIndex(border, 10);
             };
             border.MouseLeave += delegate
             {
-                border.RenderTransform = new ScaleTransform(1, 1);
-                border.BorderBrush = material == _selectedMaterial ? new SolidColorBrush(Color.FromRgb(125, 168, 255)) : new SolidColorBrush(Color.FromRgb(61, 68, 80));
+                AnimateScale(border, 1.0, 150);
+                ApplyCardSelectionStyle(border, IsSelectedMaterial(material));
                 Panel.SetZIndex(border, 0);
             };
             border.ContextMenu = BuildContextMenu(material);
@@ -600,10 +840,93 @@ namespace PBRMaterialLibrary.App
         private ContextMenu BuildContextMenu(MaterialRecord material)
         {
             var menu = new ContextMenu();
-            menu.Items.Add(MenuItem("打开原图", delegate { _selectedMaterial = material; OpenOriginal(); }));
+            menu.Items.Add(MenuItem("打开原图", delegate { SelectMaterial(material); OpenOriginal(); }));
             menu.Items.Add(MenuItem("打开材质文件夹", delegate { OpenPath(material.FolderAbsolute); }));
             menu.Items.Add(MenuItem("复制材质路径", delegate { Clipboard.SetText(material.FolderAbsolute); }));
             return menu;
+        }
+
+        private void SelectMaterial(MaterialRecord material)
+        {
+            _selectedMaterial = material;
+            UpdateDetails(material);
+            UpdateCardSelectionStyles();
+        }
+
+        private bool IsSelectedMaterial(MaterialRecord material)
+        {
+            return material != null &&
+                   _selectedMaterial != null &&
+                   string.Equals(material.Id, _selectedMaterial.Id, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private void UpdateCardSelectionStyles()
+        {
+            if (_cardPanel == null)
+            {
+                return;
+            }
+
+            foreach (UIElement child in _cardPanel.Children)
+            {
+                var border = child as Border;
+                if (border == null)
+                {
+                    continue;
+                }
+
+                var selected = _selectedMaterial != null &&
+                               string.Equals(border.Tag as string, _selectedMaterial.Id, StringComparison.OrdinalIgnoreCase);
+                ApplyCardSelectionStyle(border, selected);
+            }
+        }
+
+        private static void ApplyCardSelectionStyle(Border border, bool selected)
+        {
+            border.BorderBrush = selected ? new SolidColorBrush(Color.FromRgb(125, 168, 255)) : new SolidColorBrush(Color.FromRgb(61, 68, 80));
+            border.BorderThickness = new Thickness(selected ? 2 : 1);
+        }
+
+        private static void AnimateScale(UIElement element, double scale, int milliseconds)
+        {
+            var transform = element.RenderTransform as ScaleTransform;
+            if (transform == null)
+            {
+                transform = new ScaleTransform(1, 1);
+                element.RenderTransform = transform;
+            }
+
+            var easing = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var animation = new DoubleAnimation
+            {
+                To = scale,
+                Duration = TimeSpan.FromMilliseconds(milliseconds),
+                EasingFunction = easing
+            };
+            transform.BeginAnimation(ScaleTransform.ScaleXProperty, animation);
+            transform.BeginAnimation(ScaleTransform.ScaleYProperty, animation);
+        }
+
+        internal static void AttachAcceleratedMouseWheel(ScrollViewer scrollViewer)
+        {
+            scrollViewer.PreviewMouseWheel += delegate(object sender, MouseWheelEventArgs e)
+            {
+                var target = scrollViewer.VerticalOffset - e.Delta * 1.1;
+                target = Math.Max(0, Math.Min(scrollViewer.ScrollableHeight, target));
+                AnimateScrollTo(scrollViewer, target);
+                e.Handled = true;
+            };
+        }
+
+        private static void AnimateScrollTo(ScrollViewer scrollViewer, double targetOffset)
+        {
+            var animation = new DoubleAnimation
+            {
+                To = targetOffset,
+                Duration = TimeSpan.FromMilliseconds(145),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            scrollViewer.BeginAnimation(ScrollViewerBehavior.VerticalOffsetProperty, animation, HandoffBehavior.Compose);
         }
 
         private void UpdateDetails(MaterialRecord material)
@@ -614,7 +937,7 @@ namespace PBRMaterialLibrary.App
             }
 
             _detailsPanel.Children.Clear();
-            _detailsPanel.Children.Add(Label("选中材质"));
+            _detailsPanel.Children.Add(BuildSelectedMaterialHeader(material));
             if (material == null)
             {
                 _detailsPanel.Children.Add(new TextBlock
@@ -627,7 +950,8 @@ namespace PBRMaterialLibrary.App
             }
 
             _detailsPanel.Children.Add(new TextBlock { Text = material.Name, FontSize = 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-            _detailsPanel.Children.Add(new TextBlock { Text = "类型：" + material.MaterialType, Foreground = new SolidColorBrush(Color.FromRgb(184, 193, 207)), Margin = new Thickness(0, 6, 0, 8) });
+            _detailsPanel.Children.Add(new TextBlock { Text = "材质标签", Foreground = new SolidColorBrush(Color.FromRgb(184, 193, 207)), Margin = new Thickness(0, 8, 0, 6) });
+            _detailsPanel.Children.Add(BuildMaterialTypeDropdown(material));
 
             foreach (var entry in material.Entries.OrderBy(e => e.Channel))
             {
@@ -650,6 +974,250 @@ namespace PBRMaterialLibrary.App
             actions.Children.Add(Button("打开文件夹", delegate { OpenPath(material.FolderAbsolute); }, 248));
             actions.Children.Add(Button("复制路径", delegate { Clipboard.SetText(material.FolderAbsolute); }, 248));
             _detailsPanel.Children.Add(actions);
+        }
+
+        private UIElement BuildSelectedMaterialHeader(MaterialRecord material)
+        {
+            var header = new DockPanel
+            {
+                LastChildFill = true,
+                Margin = new Thickness(0, 0, 0, 4)
+            };
+
+            if (material != null)
+            {
+                var renameButton = SmallInlineButton("重命名", delegate { ShowRenameEditor(material); });
+                DockPanel.SetDock(renameButton, Dock.Right);
+                header.Children.Add(renameButton);
+            }
+
+            header.Children.Add(Label("选中材质"));
+            return header;
+        }
+
+        private void ShowRenameEditor(MaterialRecord material)
+        {
+            if (_detailsPanel == null || material == null)
+            {
+                return;
+            }
+
+            _detailsPanel.Children.Clear();
+            _detailsPanel.Children.Add(BuildSelectedMaterialHeader(null));
+            _detailsPanel.Children.Add(new TextBlock
+            {
+                Text = "新文件夹名称",
+                Foreground = new SolidColorBrush(Color.FromRgb(184, 193, 207)),
+                Margin = new Thickness(0, 8, 0, 6)
+            });
+
+            var box = new TextBox
+            {
+                Text = material.Name,
+                Height = 34,
+                Padding = new Thickness(12, 6, 12, 6),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            box.SelectAll();
+            box.KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.Key == Key.Enter)
+                {
+                    CommitRenameMaterial(material, box.Text);
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.Escape)
+                {
+                    UpdateDetails(material);
+                    e.Handled = true;
+                }
+            };
+            _detailsPanel.Children.Add(box);
+
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            actions.Children.Add(SmallInlineButton("确认", delegate { CommitRenameMaterial(material, box.Text); }));
+            actions.Children.Add(SmallInlineButton("取消", delegate { UpdateDetails(material); }));
+            _detailsPanel.Children.Add(actions);
+            box.Focus();
+        }
+
+        private void CommitRenameMaterial(MaterialRecord material, string requestedName)
+        {
+            if (material == null)
+            {
+                return;
+            }
+
+            var newName = (requestedName ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(newName))
+            {
+                SetStatus("材质名称不能为空。", _progressBar == null ? 0 : _progressBar.Value);
+                return;
+            }
+
+            foreach (var c in Path.GetInvalidFileNameChars())
+            {
+                if (newName.IndexOf(c) >= 0)
+                {
+                    SetStatus("材质名称包含不能用于文件夹名的字符。", _progressBar == null ? 0 : _progressBar.Value);
+                    return;
+                }
+            }
+
+            if (string.Equals(newName, material.Name, StringComparison.Ordinal))
+            {
+                UpdateDetails(material);
+                return;
+            }
+
+            var parent = Path.GetDirectoryName(material.FolderAbsolute);
+            if (string.IsNullOrWhiteSpace(parent) || !Directory.Exists(material.FolderAbsolute))
+            {
+                SetStatus("原材质文件夹不存在，无法重命名。", _progressBar == null ? 0 : _progressBar.Value);
+                return;
+            }
+
+            var target = Path.Combine(parent, newName);
+            if (Directory.Exists(target) || File.Exists(target))
+            {
+                SetStatus("目标名称已存在，请换一个名字。", _progressBar == null ? 0 : _progressBar.Value);
+                return;
+            }
+
+            var oldId = material.Id;
+            var oldManualKey = ManualTypeKey(material);
+            string manualType;
+            var hadManualType = _manualMaterialTypes.TryGetValue(oldManualKey, out manualType);
+
+            try
+            {
+                Directory.Move(material.FolderAbsolute, target);
+                var renamed = _scanner.ScanMaterial(_rootPath, target);
+                if (renamed == null)
+                {
+                    SetStatus("文件夹已重命名，但新材质没有可识别的颜色贴图。", _progressBar == null ? 0 : _progressBar.Value);
+                    _materials.RemoveAll(m => string.Equals(m.Id, oldId, StringComparison.OrdinalIgnoreCase));
+                    _selectedMaterial = null;
+                    RenderMaterials();
+                    UpdateDetails(null);
+                    SaveCachedLibrary();
+                    return;
+                }
+
+                if (hadManualType)
+                {
+                    _manualMaterialTypes.Remove(oldManualKey);
+                    _manualMaterialTypes[NormalizePath(_rootPath) + "|" + renamed.RelativePath] = manualType;
+                    SaveManualMaterialTypes();
+                }
+
+                ApplyManualMaterialType(renamed);
+                _materials.RemoveAll(m => string.Equals(m.Id, oldId, StringComparison.OrdinalIgnoreCase));
+                _materials.Add(renamed);
+                _selectedMaterial = renamed;
+                RenderMaterials();
+                UpdateDetails(renamed);
+                SaveCachedLibrary();
+                SetStatus("已重命名材质：" + renamed.Name, _progressBar == null ? 0 : _progressBar.Value);
+            }
+            catch (Exception ex)
+            {
+                SetStatus("重命名失败：" + ex.Message, _progressBar == null ? 0 : _progressBar.Value);
+            }
+        }
+
+        private UIElement BuildMaterialTypeDropdown(MaterialRecord material)
+        {
+            var combo = Combo(_materialTypes.Skip(1).ToArray());
+            combo.Width = 248;
+            combo.Margin = new Thickness(0, 0, 0, 10);
+            combo.SelectedItem = _materialTypes.Skip(1).FirstOrDefault(t => string.Equals(t, material.MaterialType, StringComparison.OrdinalIgnoreCase)) ?? "其他";
+            combo.SelectionChanged += delegate
+            {
+                var selectedType = SelectedText(combo);
+                if (string.IsNullOrWhiteSpace(selectedType) || string.Equals(material.MaterialType, selectedType, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                material.MaterialType = selectedType;
+                _manualMaterialTypes[ManualTypeKey(material)] = selectedType;
+                SaveManualMaterialTypes();
+                RenderMaterials();
+                SaveCachedLibrary();
+                SetStatus("已将 " + material.Name + " 标记为 " + selectedType + "。", _progressBar == null ? 0 : _progressBar.Value);
+            };
+            return combo;
+        }
+
+        private void ApplyManualMaterialType(MaterialRecord material)
+        {
+            if (material == null)
+            {
+                return;
+            }
+
+            string manualType;
+            if (_manualMaterialTypes.TryGetValue(ManualTypeKey(material), out manualType))
+            {
+                material.MaterialType = manualType;
+            }
+        }
+
+        private string ManualTypeKey(MaterialRecord material)
+        {
+            return NormalizePath(_rootPath) + "|" + material.RelativePath;
+        }
+
+        private static string NormalizePath(string path)
+        {
+            return string.IsNullOrWhiteSpace(path)
+                ? ""
+                : path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToLowerInvariant();
+        }
+
+        private void LoadManualMaterialTypes()
+        {
+            _manualMaterialTypes.Clear();
+            if (!File.Exists(_materialTypeStorePath))
+            {
+                return;
+            }
+
+            foreach (var line in File.ReadAllLines(_materialTypeStorePath))
+            {
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    continue;
+                }
+
+                var parts = line.Split(new[] { '\t' }, 2);
+                if (parts.Length != 2)
+                {
+                    continue;
+                }
+
+                _manualMaterialTypes[Uri.UnescapeDataString(parts[0])] = Uri.UnescapeDataString(parts[1]);
+            }
+        }
+
+        private void SaveManualMaterialTypes()
+        {
+            var folder = Path.GetDirectoryName(_materialTypeStorePath);
+            if (!string.IsNullOrWhiteSpace(folder))
+            {
+                Directory.CreateDirectory(folder);
+            }
+
+            var lines = _manualMaterialTypes
+                .OrderBy(p => p.Key)
+                .Select(p => Uri.EscapeDataString(p.Key) + "\t" + Uri.EscapeDataString(p.Value))
+                .ToArray();
+            File.WriteAllLines(_materialTypeStorePath, lines);
         }
 
         private void RenderTypeChips()
@@ -768,9 +1336,8 @@ namespace PBRMaterialLibrary.App
 
         private int ThumbSize()
         {
-            var text = SelectedText(_thumbSizeBox);
-            if (text == "小") return 168;
-            if (text == "大") return 252;
+            if (_thumbSize == "小") return 168;
+            if (_thumbSize == "大") return 252;
             return 210;
         }
 
@@ -863,18 +1430,123 @@ namespace PBRMaterialLibrary.App
 
         private static Button IconButton(string glyph, string tooltip, Action action)
         {
+            return IconButton(glyph, tooltip, action, 80, 38);
+        }
+
+        private static Button IconButton(string glyph, string tooltip, Action action, double width, double height)
+        {
             var button = new Button
             {
                 Content = glyph,
                 ToolTip = tooltip,
-                Width = 80,
-                Height = 38,
+                Width = width,
+                Height = height,
                 FontSize = 18,
                 FontFamily = new FontFamily("Segoe MDL2 Assets"),
-                Margin = new Thickness(8, 0, 0, 0)
+                Margin = new Thickness(6, 0, 0, 0),
+                Padding = new Thickness(0)
             };
             button.Click += delegate { action(); };
             return button;
+        }
+
+        private static Button SmallInlineButton(string text, Action action)
+        {
+            var button = new Button
+            {
+                Content = text,
+                Height = 26,
+                MinWidth = 58,
+                Margin = new Thickness(6, 0, 0, 0),
+                Padding = new Thickness(10, 2, 10, 2),
+                FontSize = 12
+            };
+            button.Click += delegate { action(); };
+            return button;
+        }
+
+        private Button ThumbSizeButton(string size, string tooltip, double blockSize)
+        {
+            var button = new Button
+            {
+                Content = BuildThumbSizeIcon(blockSize),
+                Tag = size,
+                ToolTip = tooltip,
+                Width = 34,
+                Height = 28,
+                Padding = new Thickness(0),
+                Margin = new Thickness(_thumbSizeButtons.Count == 0 ? 0 : 3, 0, 0, 0),
+                BorderThickness = new Thickness(0)
+            };
+            button.Click += delegate
+            {
+                _thumbSize = size;
+                RenderThumbSizeButtons();
+                RenderMaterials();
+            };
+            _thumbSizeButtons.Add(button);
+            return button;
+        }
+
+        private static Grid BuildThumbSizeIcon(double blockSize)
+        {
+            var grid = new Grid
+            {
+                Width = 18,
+                Height = 18,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var positions = new[]
+            {
+                new Point(0, 0),
+                new Point(10, 0),
+                new Point(0, 10),
+                new Point(10, 10)
+            };
+
+            foreach (var point in positions)
+            {
+                var rectangle = new System.Windows.Shapes.Rectangle
+                {
+                    Width = blockSize,
+                    Height = blockSize,
+                    RadiusX = 2,
+                    RadiusY = 2,
+                    Fill = new SolidColorBrush(Color.FromRgb(224, 231, 242)),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(point.X, point.Y, 0, 0)
+                };
+                grid.Children.Add(rectangle);
+            }
+
+            return grid;
+        }
+
+        private void RenderThumbSizeButtons()
+        {
+            foreach (var button in _thumbSizeButtons)
+            {
+                var selected = string.Equals((string)button.Tag, _thumbSize, StringComparison.OrdinalIgnoreCase);
+                button.Background = selected ? new SolidColorBrush(Color.FromRgb(232, 238, 248)) : Brushes.Transparent;
+                button.BorderBrush = Brushes.Transparent;
+
+                var icon = button.Content as Grid;
+                if (icon != null)
+                {
+                    foreach (UIElement child in icon.Children)
+                    {
+                        var rectangle = child as System.Windows.Shapes.Rectangle;
+                        if (rectangle != null)
+                        {
+                            rectangle.Fill = selected
+                                ? new SolidColorBrush(Color.FromRgb(43, 49, 61))
+                                : new SolidColorBrush(Color.FromRgb(200, 208, 222));
+                        }
+                    }
+                }
+            }
         }
 
         private static Button SmallStatusButton(string text, Action action)
@@ -1067,13 +1739,34 @@ namespace PBRMaterialLibrary.App
             return style;
         }
 
-        private static Style CreateScrollBarStyle()
+        internal static Style CreateScrollBarStyle()
         {
             var style = new Style(typeof(ScrollBar));
-            style.Setters.Add(new Setter(Control.WidthProperty, 10.0));
+            style.Setters.Add(new Setter(Control.WidthProperty, 12.0));
             style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Color.FromRgb(25, 28, 34))));
             style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+            style.Setters.Add(new Setter(Control.TemplateProperty, CreateScrollBarTemplate()));
             return style;
+        }
+
+        private static ControlTemplate CreateScrollBarTemplate()
+        {
+            const string xaml =
+                "<ControlTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" " +
+                "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" TargetType=\"{x:Type ScrollBar}\">" +
+                "<Grid Background=\"Transparent\" SnapsToDevicePixels=\"True\">" +
+                "<Border x:Name=\"TrackBackground\" Width=\"10\" Margin=\"1,4\" HorizontalAlignment=\"Center\" Background=\"#1C2027\" CornerRadius=\"6\"/>" +
+                "<Track x:Name=\"PART_Track\" Orientation=\"{TemplateBinding Orientation}\" Minimum=\"{TemplateBinding Minimum}\" Maximum=\"{TemplateBinding Maximum}\" Value=\"{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}\" ViewportSize=\"{TemplateBinding ViewportSize}\" IsDirectionReversed=\"True\">" +
+                "<Track.DecreaseRepeatButton><RepeatButton Command=\"{x:Static ScrollBar.PageUpCommand}\" Opacity=\"0\" Focusable=\"False\"/></Track.DecreaseRepeatButton>" +
+                "<Track.IncreaseRepeatButton><RepeatButton Command=\"{x:Static ScrollBar.PageDownCommand}\" Opacity=\"0\" Focusable=\"False\"/></Track.IncreaseRepeatButton>" +
+                "<Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType=\"{x:Type Thumb}\"><Border Margin=\"1\" Background=\"#5B6980\" BorderBrush=\"#7586A2\" BorderThickness=\"1\" CornerRadius=\"6\"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>" +
+                "</Track>" +
+                "</Grid>" +
+                "<ControlTemplate.Triggers>" +
+                "<Trigger Property=\"Orientation\" Value=\"Horizontal\"><Setter Property=\"Height\" Value=\"12\"/><Setter Property=\"Width\" Value=\"Auto\"/><Setter TargetName=\"TrackBackground\" Property=\"Height\" Value=\"10\"/><Setter TargetName=\"TrackBackground\" Property=\"Width\" Value=\"Auto\"/><Setter TargetName=\"TrackBackground\" Property=\"Margin\" Value=\"4,1\"/></Trigger>" +
+                "</ControlTemplate.Triggers>" +
+                "</ControlTemplate>";
+            return (ControlTemplate)XamlReader.Parse(xaml);
         }
 
         private void UpdateFailureButton()

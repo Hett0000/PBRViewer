@@ -96,6 +96,11 @@ namespace PBRMaterialLibrary.Infrastructure
             }
         }
 
+        public MaterialRecord ScanMaterial(string rootPath, string materialFolder)
+        {
+            return BuildMaterial(rootPath, materialFolder, false);
+        }
+
         private List<string> GetMaterialDirectories(string rootPath)
         {
             if (string.IsNullOrWhiteSpace(rootPath) || !Directory.Exists(rootPath))
@@ -103,17 +108,49 @@ namespace PBRMaterialLibrary.Infrastructure
                 throw new DirectoryNotFoundException("Material root path does not exist.");
             }
 
-            return Directory.GetDirectories(rootPath).OrderBy(p => p).ToList();
+            var results = new List<string>();
+            var pending = new Stack<string>(Directory.GetDirectories(rootPath).Reverse());
+
+            while (pending.Count > 0)
+            {
+                var directory = pending.Pop();
+                if (Path.GetFileName(directory).StartsWith(".", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                results.Add(directory);
+
+                try
+                {
+                    foreach (var child in Directory.GetDirectories(directory).Reverse())
+                    {
+                        pending.Push(child);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Failures.Add(new ScanFailure
+                    {
+                        Path = directory,
+                        Stage = "DirectoryEnumeration",
+                        Reason = ex.Message
+                    });
+                }
+            }
+
+            return results.OrderBy(p => p).ToList();
         }
 
         private MaterialRecord BuildMaterial(string rootPath, string directory, bool baseOnly)
         {
+            var relativePath = MakeRelative(rootPath, directory);
             var material = new MaterialRecord
             {
-                Id = Path.GetFileName(directory),
+                Id = relativePath,
                 Name = Path.GetFileName(directory),
                 FolderAbsolute = directory,
-                RelativePath = MakeRelative(rootPath, directory)
+                RelativePath = relativePath
             };
 
             var files = Directory.GetFiles(directory)
@@ -212,17 +249,12 @@ namespace PBRMaterialLibrary.Infrastructure
             return SupportedExtensions.Contains(Path.GetExtension(path));
         }
 
-        private static bool IsBaseColorPreviewFile(string path)
+        private bool IsBaseColorPreviewFile(string path)
         {
-            var name = Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
-            return name.Contains("_basecolor") ||
-                   name.Contains("-basecolor") ||
-                   name.Contains(".basecolor") ||
-                   name.EndsWith("basecolor", StringComparison.OrdinalIgnoreCase) ||
-                   name.Contains("_base_color") ||
-                   name.Contains("-base_color") ||
-                   name.Contains(".base_color") ||
-                   name.EndsWith("base_color", StringComparison.OrdinalIgnoreCase);
+            return string.Equals(
+                _channelDetector.DetectChannel(Path.GetFileName(path)),
+                "basecolor",
+                StringComparison.OrdinalIgnoreCase);
         }
     }
 }

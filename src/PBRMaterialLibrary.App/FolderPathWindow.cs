@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using Forms = System.Windows.Forms;
 
@@ -15,6 +16,7 @@ namespace PBRMaterialLibrary.App
         public FolderPathWindow(string initialPath)
         {
             Title = "选择材质目录";
+            Icon = AppIcon.Load();
             Width = 620;
             Height = 210;
             MinWidth = 520;
@@ -22,6 +24,7 @@ namespace PBRMaterialLibrary.App
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = new SolidColorBrush(Color.FromRgb(22, 24, 28));
             Foreground = Brushes.White;
+            Resources[typeof(ScrollBar)] = MainWindow.CreateScrollBarStyle();
 
             var root = new StackPanel { Margin = new Thickness(18) };
             Content = root;
@@ -56,6 +59,8 @@ namespace PBRMaterialLibrary.App
             actions.Children.Add(MakeButton("浏览...", Browse));
             actions.Children.Add(MakeButton("确定", Confirm));
             actions.Children.Add(MakeButton("取消", delegate { DialogResult = false; Close(); }));
+
+            AppWindowChrome.Apply(this, "选择材质目录");
         }
 
         private Button MakeButton(string text, RoutedEventHandler handler)

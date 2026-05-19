@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -16,6 +17,7 @@ namespace PBRMaterialLibrary.App
         public ChannelWindow(MaterialRecord material)
         {
             Title = material.Name + " - 通道图";
+            Icon = AppIcon.Load();
             var count = Math.Max(1, material.Entries.Count);
             var columns = Math.Min(4, count);
             var rows = (int)Math.Ceiling(count / (double)columns);
@@ -24,36 +26,28 @@ namespace PBRMaterialLibrary.App
             MinWidth = 320;
             MinHeight = 320;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Background = new SolidColorBrush(Color.FromRgb(22, 24, 28));
+            Background = new SolidColorBrush(Color.FromRgb(30, 33, 39));
             Foreground = Brushes.White;
+            Resources[typeof(ScrollBar)] = MainWindow.CreateScrollBarStyle();
 
-            var root = new DockPanel { Margin = new Thickness(18) };
+            var root = new DockPanel
+            {
+                Margin = new Thickness(18),
+                Background = new SolidColorBrush(Color.FromRgb(30, 33, 39))
+            };
             Content = root;
-
-            var header = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
-            DockPanel.SetDock(header, Dock.Top);
-            root.Children.Add(header);
-
-            header.Children.Add(new TextBlock
-            {
-                Text = material.Name,
-                FontSize = 22,
-                FontWeight = FontWeights.SemiBold,
-                TextWrapping = TextWrapping.Wrap
-            });
-            header.Children.Add(new TextBlock
-            {
-                Text = "拖拽任意通道图到其他软件使用",
-                Foreground = new SolidColorBrush(Color.FromRgb(169, 178, 192)),
-                Margin = new Thickness(0, 4, 0, 0)
-            });
 
             var scroll = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                HorizontalContentAlignment = HorizontalAlignment.Center
             };
-            var grid = new WrapPanel();
+            MainWindow.AttachAcceleratedMouseWheel(scroll);
+            var grid = new WrapPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
             scroll.Content = grid;
             root.Children.Add(scroll);
 
@@ -61,6 +55,8 @@ namespace PBRMaterialLibrary.App
             {
                 grid.Children.Add(CreateChannelCard(entry));
             }
+
+            AppWindowChrome.Apply(this, material.Name + " - 通道图");
         }
 
         private UIElement CreateChannelCard(TextureAsset entry)
@@ -68,9 +64,9 @@ namespace PBRMaterialLibrary.App
             var border = new Border
             {
                 Width = 206,
-                Margin = new Thickness(0, 0, 16, 16),
-                Background = new SolidColorBrush(Color.FromRgb(36, 40, 49)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(61, 68, 80)),
+                Margin = new Thickness(8),
+                Background = new SolidColorBrush(Color.FromRgb(44, 49, 59)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(74, 83, 99)),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(14),
                 Padding = new Thickness(8),
@@ -84,7 +80,7 @@ namespace PBRMaterialLibrary.App
             var preview = new Border
             {
                 Height = 156,
-                Background = new SolidColorBrush(Color.FromRgb(24, 26, 31)),
+                Background = new SolidColorBrush(Color.FromRgb(34, 37, 44)),
                 CornerRadius = new CornerRadius(10)
             };
             stack.Children.Add(preview);
@@ -116,7 +112,7 @@ namespace PBRMaterialLibrary.App
             {
                 Text = entry.Label,
                 FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(4, 10, 4, 2)
+                Margin = new Thickness(4, 8, 4, 2)
             });
             stack.Children.Add(new TextBlock
             {
@@ -135,11 +131,12 @@ namespace PBRMaterialLibrary.App
                 }
             };
 
-            border.MouseLeftButtonUp += delegate
+            border.MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs args)
             {
-                if (File.Exists(entry.AbsolutePath))
+                if (args.ClickCount >= 2 && File.Exists(entry.AbsolutePath))
                 {
                     Process.Start(new ProcessStartInfo(entry.AbsolutePath) { UseShellExecute = true });
+                    args.Handled = true;
                 }
             };
 

@@ -9,7 +9,7 @@ namespace PBRMaterialLibrary.Core
     {
         private readonly Dictionary<string, string[]> _patterns = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
-            { "basecolor", new[] { "basecolor", "base_color", "albedo", "diffuse", "color", "colour" } },
+            { "basecolor", new[] { "basecolor", "base_color", "basecolour", "base_colour", "albedo", "diffuse", "diff", "dif", "color", "colour", "col" } },
             { "normal", new[] { "normal", "nrm", "nor" } },
             { "roughness", new[] { "roughness", "rough" } },
             { "metallic", new[] { "metallic", "metalness", "metal" } },
